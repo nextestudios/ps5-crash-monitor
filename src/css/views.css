@@ -1,3 +1,51 @@
+.transfer-row,
+.daily-list a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  border-top: 1px solid var(--line-faint);
+}
+.transfer-row {
+  padding: 18px 22px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.transfer-info small,
+.transfer-info time,
+.daily-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.transfer-info small,
+.daily-list small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.daily-dialog {
+  max-height: 88dvh;
+  overflow: auto;
+}
+.daily-list a {
+  padding: 11px 10px;
+  color: var(--text);
+}
+.daily-list a:hover,
+.daily-list a:focus-visible {
+  background: #17263b;
+  border-radius: 6px;
+}
+.daily-list a svg {
+  color: #86b6ff;
+  flex-shrink: 0;
+}
+.daily-list a > div {
+  flex: 1;
+}
+.daily-list a span {
+  color: var(--muted);
+}
 .toolbar,
 .toolbar > div {
   display: flex;

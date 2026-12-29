@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { chromium, type Locator } from 'playwright'
 import { fixture, until, temporary } from './helper.js'
+import { ftpServer, dump, prepare, ready, start } from './ftp-server.js'
 import { startMonitor } from '../server/app.js'
 import type { Settings } from '../shared/model.js'
 
@@ -16,7 +17,8 @@ const channel = existsSync(chromium.executablePath())
       ? 'msedge'
       : undefined
 const browser = await chromium.launch({ channel, headless: true })
-const f = await fixture(false)
+const ftp = await ftpServer()
+const f = await fixture(false, ftp.port)
 const page = await browser.newPage({
   viewport: { width: 1440, height: 960 },
   locale: 'pt-BR',
@@ -188,6 +190,16 @@ try {
   await view('overview-mobile')
   await button('Abrir menu').click()
   await link('Histórico de sessões').click()
+  await button('TXT por dia').click()
+  await page.getByRole('heading', { name: 'Registros por dia' }).waitFor()
+  await page
+    .getByRole('link', { name: /Baixar .*\.txt/ })
+    .first()
+    .waitFor()
+  await view('daily-mobile')
+  const daily = await download(page.getByRole('link', { name: /Baixar .*\.txt/ }).first())
+  assert.ok(daily.includes('inicialização concluída') && daily.includes('CE-108255-1'))
+  await page.keyboard.press('Escape')
   await button('Importar arquivo').click()
   await page.getByLabel('Arquivo de registros').setInputFiles({
     name: 'local.log',
@@ -222,7 +234,18 @@ try {
   assert.ok((await f.api<Settings>('settings')).rules.find((r) => r.name === 'Aviso local'))
   await view('rules')
   await page.getByRole('tab', { name: 'Conexão' }).click()
+  await button('Testar FTP').click()
+  await page.getByText(/FTP conectado. A pasta/).waitFor()
+  assert.equal(
+    await page
+      .getByRole('switch', { name: 'Capturar relatórios automaticamente' })
+      .getAttribute('aria-checked'),
+    'true',
+  )
   await view('settings')
+  await screen(390)
+  await view('settings-mobile')
+  await screen(1366)
   await link('Logs em tempo real').click()
   await page.locator('.log-row').first().waitFor()
   await f.sim.send('EVENTO_DEV\n')
@@ -242,11 +265,28 @@ try {
   await button('Selecionar linha 30012').waitFor()
   await screen(390)
   await view('logs-mobile')
+  ftp.files.set(dump, Buffer.from('dados binários de teste'))
+  ftp.files.set('report.log', Buffer.from('relatório sintético do teste'))
+  await f.sim.send(prepare + start + ready)
+  await until(
+    () => f.app.runtime.store.get("SELECT id FROM ftp_captures WHERE state='saved'"),
+    'cópia completa',
+  )
+  const item = f.app.runtime.store.get<{ incidentId: number }>('SELECT incidentId FROM ftp_captures')!
+  await page.goto(f.base + '/#/incidentes/' + item.incidentId)
+  await text('Salvo no PC').waitFor()
+  assert.equal(await download(page.getByRole('link', { name: /Binário ·/ })), 'dados binários de teste')
+  assert.equal(
+    await download(page.getByRole('link', { name: /report\.log ·/ })),
+    'relatório sintético do teste',
+  )
+  await view('ftp-mobile')
   await screen(1366)
+  await view('ftp-incident')
   await link('Visão geral').click()
   await button('Desconectar').click()
   await text('Desconectado').waitFor()
-  assert.equal(f.app.runtime.store.latest()?.total, 30012)
+  assert.equal(f.app.runtime.store.latest()?.total, 30015)
   assert.equal(f.sim.received, 0)
   assert.deepEqual(errors, [])
   assert.deepEqual(external, [])
@@ -255,7 +295,7 @@ try {
     browser.version(),
     '·',
     visible,
-    'linhas no DOM para 30.012 recebidas · 0 solicitações externas',
+    'linhas no DOM para 30.012 recebidas · comprovados TXT e anexos FTP · 0 solicitações externas',
   )
 } catch (e) {
   await page.screenshot({ path: resolve(path, 'failure.png'), fullPage: true })
@@ -264,4 +304,5 @@ try {
 } finally {
   await browser.close()
   await f.close()
+  await ftp.close()
 }

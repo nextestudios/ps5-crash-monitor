@@ -5,6 +5,8 @@ import {
   Check,
   ChevronRight,
   Clock3,
+  CalendarDays,
+  Download,
   FileArchive,
   FileInput,
   FileText,
@@ -18,7 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import type { Comparison, Page, Session } from '../../shared/model'
+import type { Comparison, DailyList, Page, Session } from '../../shared/model'
 import { api, useMonitor, useQuery } from '@/lib/data'
 import { bytes, cn, duration, go, idLabel, message, moment, number } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -214,6 +216,81 @@ function ComparePanel({ ids, close }: { ids: number[]; close: () => void }) {
   )
 }
 
+function DailyDialog() {
+  const [open, setOpen] = useState(false)
+  const [page, setPage] = useState(1)
+  const size = 7
+  const { value, error } = useQuery<DailyList>(
+    open ? 'daily?page=' + page + '&size=' + size : null,
+    0,
+    2500,
+  )
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(v) => {
+        setOpen(v)
+        if (v) setPage(1)
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline">
+          <CalendarDays /> TXT por dia
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="daily-dialog">
+        <DialogHeader>
+          <DialogTitle>Registros por dia</DialogTitle>
+          <DialogDescription>
+            Todos os registros, sem filtros, pela data local do PC. As importações ficam em arquivos
+            separados.
+          </DialogDescription>
+        </DialogHeader>
+        {!value ? (
+          <Loading error={error} />
+        ) : (
+          <>
+            {value.warning && (
+              <div role="alert" className="notice danger">
+                {value.warning}
+              </div>
+            )}
+            <div className="daily-list">
+              {!value.items.length && (
+                <p className="hint">O primeiro TXT será salvo assim que houver registros.</p>
+              )}
+              {value.items.map((file) => (
+                <a
+                  key={file.name}
+                  download
+                  href={'/api/daily/' + file.name}
+                  aria-label={'Baixar ' + file.name}
+                >
+                  <FileText size={17} />
+                  <div>
+                    <strong>{file.day.split('-').reverse().join('/')}</strong>
+                    {file.imported > 0 && <span> · Importação {idLabel(file.imported)}</span>}
+                    <small>
+                      {number(file.records)} {file.records === 1 ? 'registro' : 'registros'} ·{' '}
+                      {bytes(file.bytes)}
+                    </small>
+                  </div>
+                  <Download size={16} />
+                </a>
+              ))}
+            </div>
+            {value.total > size && <Pager page={page} size={size} total={value.total} onChange={setPage} />}
+            <p className="hint">
+              <code>data/diarios</code> · {bytes(value.bytes)}. Os TXT contêm dados originais e permanecem
+              no PC depois da limpeza do histórico.
+            </p>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function SessionList() {
   const { revision, status } = useMonitor()
   const [page, set] = useState(1)
@@ -230,6 +307,7 @@ function SessionList() {
       <div className="toolbar">
         <p className="muted text-sm">Selecione de duas a quatro sessões para comparar.</p>
         <div>
+          <DailyDialog />
           <ImportDialog />
           <Button variant="secondary" disabled={ids.length < 2} onClick={() => toggle(!compare)}>
             <GitCompareArrows />

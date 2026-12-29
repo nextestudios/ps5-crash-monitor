@@ -24,6 +24,11 @@ for (let run = 1; run <= 3; run++) {
     assert.equal(session.incidents, 0)
     assert.equal(session.errors, 0)
     assert.equal(session.total, count)
+    await runtime.daily.flush(true)
+    assert.equal(
+      runtime.daily.list(1, 10).items.reduce((sum, file) => sum + file.records, 0),
+      count,
+    )
     const elapsed = (v: number) => Math.round(v / 10000) / 100
     const searchStart = performance.now()
     const result = await f.api<{ rows: unknown[] }>('logs?sessionId=1&q=carga%201%20')

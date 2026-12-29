@@ -93,7 +93,7 @@ function Sidebar({ route, close }: { route: string; close?: () => void }) {
         <div className="server-info">
           <span className={cn('dot', online ? 'green' : 'red')} />
           <span>{online ? 'Servidor local' : 'Servidor offline'}</span>
-          <small>v1.0.0</small>
+          <small>v1.1.0</small>
         </div>
       </div>
     </div>

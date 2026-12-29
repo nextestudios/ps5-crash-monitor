@@ -4,7 +4,7 @@ Para reportar um problema, [abra uma issue](https://github.com/nextestudios/ps5-
 
 ## Privacidade dos registros
 
-Issues e pull requests ficam públicos. Use mensagens sintéticas e substitua os identificadores por exemplos. Não anexe bancos SQLite, a pasta `data`, registros reais, tokens, arquivos de configuração pessoal ou imagens com informações da sua rede. Revise até mesmo diagnósticos sanitizados antes de compartilhar.
+Issues e pull requests ficam públicos. Use mensagens sintéticas e substitua os identificadores por exemplos. Não anexe bancos SQLite, a pasta `data`, registros reais, TXT diários, arquivos `.prosperodmp`, relatórios FTP, tokens, arquivos de configuração pessoal ou imagens com informações da sua rede. Revise até mesmo diagnósticos sanitizados antes de compartilhar.
 
 ## Ambiente de desenvolvimento
 

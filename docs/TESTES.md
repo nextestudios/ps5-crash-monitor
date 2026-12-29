@@ -22,6 +22,10 @@ Os testes de navegador procuram o Chromium do Playwright, depois o Chrome ou o E
 
 ## Separação dos ambientes
 
+O servidor FTP de [tests/ftp-server.ts](../tests/ftp-server.ts) escuta apenas em loopback e só é ativado pelos testes. O simulador reproduz um arquivo ausente, em crescimento, completo ou removido. Os testes usam binários sintéticos. Em simulação, o backend restringe a conexão ao servidor explicitamente fornecido pelo teste.
+
+As verificações em [ftp.test.ts](../tests/ftp.test.ts) exercitam os avisos de início e de fim, agrupamento por processo, transferência por PASV e EPSV, limites, bloqueio de outros destinos, desconexões, arquivo truncado, recuperação e downloads. [daily.test.ts](../tests/daily.test.ts) cobre troca de dia, sessões no mesmo TXT, acentuação, importações, falha de disco, reinício e retenção. O teste de navegador baixa cada tipo de anexo e o TXT diário. Para medir a coleta, o teste de carga também confere a contagem exportada.
+
 O simulador fica em [dev/simulator.ts](../dev/simulator.ts). Ele aceita apenas loopback, consegue emitir fragmentos e rajadas e registra se recebeu algum byte da aplicação monitorada. O laboratório exibe **Simulação** e rejeita outro destino. A entrada de produção não importa módulos de `dev/` nem conhece o conteúdo de teste. Os scripts de produção não habilitam simulação por variável de ambiente, parâmetro ou botão.
 
 Os testes de integração criam seu próprio diretório temporário e usam a implementação HTTP, WebSocket, TCP e SQLite do projeto. O teste dos lançadores verifica que uma instalação limpa fica desconectada sem IP configurado e usa `PS5_MONITOR_NO_BROWSER=1` para não abrir janelas de navegador no desktop. A página HTML é requisitada diretamente via localhost. O teste interativo usa o Chrome em modo headless.

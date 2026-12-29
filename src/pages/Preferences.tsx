@@ -3,6 +3,7 @@ import {
   Bell,
   Cable,
   Database,
+  DownloadCloud,
   HardDrive,
   Info,
   ListFilter,
@@ -30,6 +31,89 @@ import {
 import { Probe } from './Overview'
 
 const tabs = ['Conexão', 'Sessão', 'Regras', 'Armazenamento', 'Notificações']
+function FtpOptions({ s, set }: { s: Settings; set: (next: Settings) => void }) {
+  const { status } = useMonitor()
+  const [result, update] = useState<{ ok: boolean; message: string }>()
+  const [checking, check] = useState(false)
+  const labWithoutFtp = status.lab && !status.ftpAvailable
+  async function probe() {
+    check(true)
+    update(undefined)
+    try {
+      update(await api<{ ok: boolean; message: string }>('ftp/probe', { ip: s.ip, port: s.ftpPort }))
+    } catch (e) {
+      update({ ok: false, message: message(e) })
+    } finally {
+      check(false)
+    }
+  }
+  return (
+    <section className="panel">
+      <div className="panel-heading">
+        <h2>
+          <DownloadCloud /> Relatórios via FTP
+        </h2>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={checking || !s.ip || !s.ftpPort || labWithoutFtp}
+          onClick={probe}
+        >
+          {checking ? 'Testando…' : 'Testar FTP'}
+        </Button>
+      </div>
+      <div className="setting-list">
+        <Toggle
+          label="Capturar relatórios automaticamente"
+          hint={
+            labWithoutFtp
+              ? 'FTP externo indisponível na simulação.'
+              : 'Quando o klogsrv anunciar um arquivo, o PC tentará copiá-lo antes da limpeza do PS5.'
+          }
+          checked={s.ftpEnabled}
+          disabled={labWithoutFtp}
+          onChange={(v) => set({ ...s, ftpEnabled: v })}
+        />
+      </div>
+      <div className="fields">
+        <label>
+          Porta FTP
+          <input
+            type="number"
+            min={1}
+            max={65535}
+            disabled={status.lab || checking}
+            value={s.ftpPort || ''}
+            onChange={(e) => {
+              update(undefined)
+              set({ ...s, ftpPort: +e.target.value })
+            }}
+          />
+        </label>
+        <label>
+          Limite por binário (MB)
+          <input
+            type="number"
+            min={1}
+            max={4096}
+            value={s.ftpMaxMB || ''}
+            onChange={(e) => set({ ...s, ftpMaxMB: +e.target.value })}
+          />
+        </label>
+        {result && (
+          <p className={cn('both notice', !result.ok && 'danger')} role="status">
+            <Info />
+            {result.message}
+          </p>
+        )}
+        <p className="both hint">
+          Acesso anônimo, somente leitura, no mesmo IP do PS5. Use uma rede de confiança. Os arquivos ficam
+          em <code>data/ftp</code> e podem conter dados privados.
+        </p>
+      </div>
+    </section>
+  )
+}
 function Editor({
   rule,
   close,
@@ -277,6 +361,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
             <ShieldCheck />O teste verifica o acesso TCP. A versão de firmware é informativa e a
             compatibilidade com o klogsrv não foi validada. Alterar o destino encerra a sessão atual.
           </div>
+          <FtpOptions s={s} set={set} key={s.ip} />
         </>
       )}
       {tab === 1 && (
@@ -359,8 +444,8 @@ function SettingsForm({ initial }: { initial: Settings }) {
               </Button>
             </div>
             <p className="hint">
-              Prevalece a maior severidade encontrada. Apenas POSSIBLE CRASH inicia captura automática. As
-              alterações se aplicam aos próximos registros.
+              Prevalece a maior severidade encontrada. POSSIBLE CRASH e avisos válidos de geração de
+              relatório iniciam incidentes. As alterações se aplicam aos próximos registros.
             </p>
             {s.rules.map((r) => (
               <div key={r.id} className={cn('rule', !r.enabled && 'inactive')}>
@@ -440,7 +525,9 @@ function SettingsForm({ initial }: { initial: Settings }) {
             </label>
             <p className="both hint">
               Ao salvar, o monitor pode apagar sessões encerradas e sem proteção, começando pelas mais
-              antigas. O limite pode ser excedido para preservar sessões ativas e incidentes protegidos.
+              antigas. O limite pode ser excedido para preservar sessões ativas e incidentes protegidos. As
+              cópias FTP acompanham a sessão. Os TXT diários ficam fora do limite e da limpeza automática.
+              Consulte o espaço usado em Histórico de sessões → TXT por dia.
             </p>
           </div>
         </section>

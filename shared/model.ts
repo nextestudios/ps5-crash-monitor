@@ -34,6 +34,9 @@ export interface Rule {
 export interface Settings {
   ip: string
   port: number
+  ftpEnabled: boolean
+  ftpPort: number
+  ftpMaxMB: number
   firmware: string
   game: string
   plugins: string
@@ -135,7 +138,31 @@ export interface Hypothesis {
   recommendation: string
   lines: number[]
 }
+export interface FtpCapture {
+  id: number
+  incidentId: number
+  sessionId: number
+  title: string
+  started: number
+  finished: number | null
+  state: 'waiting' | 'transferring' | 'saved' | 'unverified' | 'failed' | 'interrupted'
+  message: string
+  dumpBytes: number
+  reportBytes: number
+}
+export interface DailyFile {
+  name: string
+  day: string
+  imported: number
+  bytes: number
+  records: number
+}
+export interface DailyList extends Page<DailyFile> {
+  bytes: number
+  warning: string | null
+}
 export interface Report {
+  ftp: FtpCapture[]
   mark: { ts: number; seq: number; source: 'live' | 'archive' } | null
   incident: Incident
   session: Session
@@ -178,6 +205,7 @@ export interface Bucket {
 }
 export interface Snapshot {
   lab: boolean
+  ftpAvailable: boolean
   link: LinkState
   ip: string
   port: number

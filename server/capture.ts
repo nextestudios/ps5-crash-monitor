@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { Store } from './database.js'
+import { parseDumpNotice, type DumpEvent, type DumpNotice } from './dump-notice.js'
 import { createClassifier, telemetry } from './rules.js'
 import { Framer, MiB, RawFiles, RecentWindow, type Frame } from './stream.js'
 import {
@@ -14,6 +15,7 @@ import {
 } from '../shared/model.js'
 
 interface CaptureEvents {
+  dump: [notice: DumpEvent]
   logs: [rows: LogRecord[]]
   incident: [incident: Incident]
   changed: []
@@ -25,7 +27,9 @@ export class Capture extends EventEmitter<CaptureEvents> {
   private raw?: RawFiles
   private framer = new Framer()
   private window = new RecentWindow()
-  private pending: Frame[] = []
+  private pending: (Frame & { notice?: DumpNotice })[] = []
+  private announced = new Map<string, number>()
+  private processHeader?: { pid: number; ts: number; name?: string }
   private pendingSize = 0
   private seq = 0
   private cursor = 0
@@ -102,6 +106,8 @@ export class Capture extends EventEmitter<CaptureEvents> {
       return this.sessionId
     }
     this.sessionId = this.store.createSession(this.settings, now)
+    this.announced.clear()
+    this.processHeader = undefined
     this.raw = new RawFiles(this.store.raw(this.sessionId), this.settings.rotationMB * MiB)
     this.framer = new Framer()
     this.window = new RecentWindow()
@@ -145,9 +151,11 @@ export class Capture extends EventEmitter<CaptureEvents> {
   }
 
   private enqueue = (row: Frame) => {
-    this.pending.push(row)
+    const notice = !this.replay && !row.partial ? parseDumpNotice(row.text) : undefined
+    this.pending.push(notice ? { ...row, notice } : row)
     this.pendingSize += row.text.length
-    if (this.pending.length >= 1000 || this.pendingSize >= MiB) this.flush()
+    // Commit the incident before starting FTP, without waiting for the periodic flush.
+    if (notice || this.pending.length >= 1000 || this.pendingSize >= MiB) this.flush()
   }
 
   private bucket(b: Bucket) {
@@ -170,13 +178,35 @@ export class Capture extends EventEmitter<CaptureEvents> {
     this.raw?.sync()
     const rows: LogRecord[] = []
     const created: Incident[] = []
+    const events: DumpEvent[] = []
     this.store.atomic(() => {
       const buckets = new Map<number, Bucket>()
       let errors = 0,
         warnings = 0
       for (const frame of this.pending) {
-        const { text, ts, partial } = frame
-        const { level, process, gta, findings } = this.classify(text)
+        const { text, ts, partial, notice } = frame
+        const classified = this.classify(text)
+        const { findings } = classified
+        const dump = notice?.type === 'path' ? notice : undefined
+        const announcement = dump && !this.announced.has(dump.folder)
+        // The binary filename can be eboot.bin even when the failing process is
+        // the console shell. Prefer the matching PID from the fatal header.
+        const header =
+          text.startsWith('#') || text.includes('# proc ')
+            ? text.match(/^(?:<\d+>)?\s*#\s*proc (ID|name):\s*([\w.$-]{1,96})\s*$/)
+            : null
+        if (header?.[1] === 'ID') this.processHeader = { pid: Number(header[2]), ts }
+        if (header?.[1] === 'name' && this.processHeader && ts - this.processHeader.ts < 1500)
+          this.processHeader.name = header[2]
+        const name =
+          dump && this.processHeader?.pid === dump.pid && ts - this.processHeader.ts < 15000
+            ? this.processHeader.name
+            : undefined
+        const process = name ?? dump?.process ?? classified.process
+        const gta = classified.gta || (!!dump && /^PPSA(?:01547|29660|38500)$/.test(dump.title))
+        const level = announcement ? 'POSSIBLE CRASH' : classified.level
+        if (dump) findings.title = dump.title
+        if (notice && notice.type !== 'path') events.push(notice)
         const seq = ++this.seq
         const detail = Object.keys(findings).length ? JSON.stringify(findings) : null
         const id = Number(
@@ -211,12 +241,17 @@ export class Capture extends EventEmitter<CaptureEvents> {
         }
         if (level === 'CRITICAL' || level === 'POSSIBLE CRASH') this.lastCritical = row
         if (level === 'POSSIBLE CRASH') {
-          const result = this.trigger(ts, row, findings)
+          const result = this.trigger(ts, row, findings, !!announcement)
+          if (announcement) {
+            if (this.announced.size >= 64) this.announced.delete(this.announced.keys().next().value!)
+            this.announced.set(dump.folder, result.item.id)
+            events.push({ ...dump, ts, sessionId: sid, incidentId: result.item.id })
+          }
           if (result.fresh) {
             created.push(result.item)
             b.incidents++
           }
-        } else if (this.open.length && detail) {
+        } else if (this.open.length && (detail || header?.[1] === 'name')) {
           this.enrich(row, findings)
         }
         buckets.set(t, b)
@@ -238,28 +273,47 @@ export class Capture extends EventEmitter<CaptureEvents> {
     this.pending = []
     this.pendingSize = 0
     if (!this.replay) {
+      for (const event of events) this.emit('dump', event)
       this.emit('logs', rows)
       for (const item of created) this.emit('incident', item)
     }
   }
 
-  private related(ts: number, process: string | null) {
+  private hasDump(item: Incident) {
+    for (const id of this.announced.values()) if (id === item.id) return true
+    return false
+  }
+  private related(ts: number, process: string | null, title?: string, onlyPending = false) {
     const active = this.open.filter((i) =>
       this.ordered ? this.seq - (i.triggerSeq ?? 0) <= 12 : i.ts <= ts && ts <= i.until,
     )
     if (this.replay) this.open = active
+    const candidates = active.filter(
+      (i) =>
+        (!onlyPending || !this.hasDump(i)) &&
+        (!title ||
+          !i.title ||
+          !/^(PPSA|CUSA|NPXS)/.test(title) ||
+          !/^(PPSA|CUSA|NPXS)/.test(i.title) ||
+          i.title === title),
+    )
     if (process) {
-      const exact = active.find((i) => i.process?.toLowerCase() === process.toLowerCase())
+      const exact = candidates.findLast((i) => i.process?.toLowerCase() === process.toLowerCase())
       if (exact) return exact
-      return active.find((i) => !i.process)
+      return candidates.findLast((i) => !i.process)
     }
-    return active.at(-1)
+    return candidates.at(-1)
   }
 
   private enrich(row: LogRecord, findings: Findings) {
-    const item = this.related(row.ts, row.process)
-    if (!item || row.ts - item.ts > 5000 || (!row.process && this.open.length > 1)) return
-    if (!findings.code && !findings.module && !findings.signal && !findings.title) return
+    const item = this.related(row.ts, row.process, findings.title, true)
+    if (
+      !item ||
+      row.ts - item.ts > 5000 ||
+      (!row.process && this.open.some((i) => i !== item && i.until >= row.ts && !this.hasDump(i)))
+    )
+      return
+    if (!findings.code && !findings.module && !findings.signal && !findings.title && !row.process) return
     this.update(item, row, findings, false)
   }
   private update(item: Incident, row: LogRecord | null, f: Findings, match: boolean) {
@@ -286,8 +340,12 @@ export class Capture extends EventEmitter<CaptureEvents> {
       item.id,
     )
   }
-  private trigger(ts: number, row: LogRecord | null, f: Findings) {
-    const related = this.related(ts, row?.process ?? null)
+  private trigger(ts: number, row: LogRecord | null, f: Findings, dump = false) {
+    // An already reported application and a new fatal header can share the same
+    // 60-second window. Keep their metadata separate, even before the new PID arrives.
+    const newHeader =
+      dump || (!!row && /^(?:<\d+>)?\s*(?:#\s*signal:|Unhandled Exception\s*:)/i.test(row.text))
+    const related = this.related(ts, row?.process ?? null, f.title, newHeader)
     if (related) {
       this.update(related, row, f, true)
       return { item: related, fresh: false }

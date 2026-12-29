@@ -4,6 +4,8 @@ import { Store } from './database.js'
 import { Importer } from './importer.js'
 import { Capture } from './capture.js'
 import { Connection } from './connection.js'
+import { DailyArchive } from './daily.js'
+import { FtpCaptures } from './ftp.js'
 import { Queries } from './queries.js'
 import { InputError, createClassifier } from './rules.js'
 import { MiB } from './stream.js'
@@ -14,7 +16,7 @@ export interface Options {
   dir: string
   port: number
   web: string
-  lab?: { port: number; backoffMs?: number; autoConnect?: boolean }
+  lab?: { port: number; ftpPort?: number; backoffMs?: number; autoConnect?: boolean }
   shutdownToken?: string
 }
 
@@ -29,6 +31,8 @@ export class Runtime extends EventEmitter<{
   readonly importer: Importer
   readonly link: Connection
   readonly queries: Queries
+  readonly daily: DailyArchive
+  readonly ftp: FtpCaptures
   private used = 0
   private fatal: string | null = null
   private warning: string | null = null
@@ -48,6 +52,8 @@ export class Runtime extends EventEmitter<{
     super()
     this.store = new Store(opts.dir)
     this.capture = new Capture(this.store)
+    this.daily = new DailyArchive(this.store)
+    this.ftp = new FtpCaptures(this.store, () => this.notify())
     this.importer = new Importer(this.store)
     this.queries = new Queries(this.store.path)
     if (opts.lab) {
@@ -55,6 +61,8 @@ export class Runtime extends EventEmitter<{
         ...this.settings,
         ip: '127.0.0.1',
         port: opts.lab.port,
+        ftpPort: opts.lab.ftpPort ?? 2121,
+        ftpEnabled: !!opts.lab.ftpPort,
         autoConnect: opts.lab.autoConnect ?? true,
         timeoutMs: 1000,
       })
@@ -73,7 +81,9 @@ export class Runtime extends EventEmitter<{
     )
     this.link.on('data', (data, ts) => this.guard(() => this.capture.receive(data, ts)))
     this.link.on('state', () => this.publish())
+    this.capture.on('dump', (event) => this.ftp.handle(event, this.settings))
     this.capture.on('logs', (rows) => {
+      this.daily.request()
       this.rate.push({ ts: Date.now(), count: rows.length })
       for (const row of rows) {
         this.outbound.push(row)
@@ -109,7 +119,9 @@ export class Runtime extends EventEmitter<{
   }
 
   start() {
+    void this.daily.flush()
     this.timers.push(
+      setInterval(() => void this.daily.flush(), 500),
       setInterval(
         () =>
           this.guard(() => {
@@ -163,7 +175,7 @@ export class Runtime extends EventEmitter<{
   }
   private maintain() {
     try {
-      this.used = this.store.maintain(this.settings, Date.now())
+      this.used = this.store.maintain(this.settings, Date.now(), true)
       this.warning = null
     } catch {
       this.warning = 'Não foi possível concluir a retenção. Confira as permissões da pasta de dados.'
@@ -222,6 +234,7 @@ export class Runtime extends EventEmitter<{
     return {
       now,
       lab: !!this.opts.lab,
+      ftpAvailable: !this.opts.lab || !!this.opts.lab.ftpPort,
       ip,
       port,
       firmware,
@@ -234,6 +247,8 @@ export class Runtime extends EventEmitter<{
       limitBytes,
       storageWarning:
         this.fatal ??
+        this.daily.warning ??
+        this.ftp.warning ??
         this.warning ??
         this.reportWarning ??
         (this.used > limitBytes
@@ -269,6 +284,12 @@ export class Runtime extends EventEmitter<{
     this.sendLogs()
     this.publish()
   }
+  validateFtp(ip: string, port: number) {
+    if (this.opts.lab && (ip !== '127.0.0.1' || port !== this.opts.lab.ftpPort))
+      throw new InputError('FTP indisponível fora do simulador local configurado.')
+    if (!this.opts.lab && ip.startsWith('127.'))
+      throw new InputError('Use o IPv4 do console na rede local.')
+  }
   validateEndpoint(ip: string, port: number) {
     if (this.opts.lab && (ip !== '127.0.0.1' || port !== this.opts.lab.port))
       throw new InputError('O laboratório só aceita o simulador local configurado.')
@@ -278,7 +299,10 @@ export class Runtime extends EventEmitter<{
   configure(next: Settings) {
     this.requireDisk()
     this.validateEndpoint(next.ip, next.port)
+    if (next.ftpEnabled) this.validateFtp(next.ip, next.ftpPort)
     createClassifier(next.rules)
+    if (!next.ftpEnabled || next.ip !== this.settings.ip || next.ftpPort !== this.settings.ftpPort)
+      this.ftp.cancel()
     const changed = next.ip !== this.settings.ip || next.port !== this.settings.port
     const reconnect =
       changed &&
@@ -293,6 +317,8 @@ export class Runtime extends EventEmitter<{
     this.notify()
   }
   imported() {
+    this.daily.request()
+    void this.daily.flush()
     this.used = this.store.usage()
     this.notify()
     this.saveReports()
@@ -312,7 +338,9 @@ export class Runtime extends EventEmitter<{
     for (const timer of this.timers) clearInterval(timer)
     this.disconnect('Monitor encerrado')
     this.stopped = true
+    await this.ftp.close()
     await this.importer.close()
+    await this.daily.flush(true)
     await this.saving
     this.saveReports()
     await this.saving

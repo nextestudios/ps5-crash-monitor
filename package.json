@@ -1,6 +1,6 @@
 {
   "name": "ps5-crash-monitor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "Monitor local de logs do PS5 via klogsrv, com importação de arquivos e análise de possíveis crashes.",
@@ -33,6 +33,7 @@
     "@fontsource-variable/inter": "6.0.1",
     "@fontsource-variable/jetbrains-mono": "6.0.1",
     "@tanstack/react-virtual": "3.15.5",
+    "basic-ftp": "6.2.8",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "csv-parse": "7.0.3",

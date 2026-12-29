@@ -69,7 +69,7 @@ async function* records(): AsyncGenerator<Frame> {
     const prefix =
       extension === 'txt'
         ? written.match(
-            /^(?:\S+)?  #\d+  \[(?:INFO|SUCCESS|ERROR|POSSIBLE CRASH|DEBUG|WARNING|CRITICAL)\]  /,
+            /^(?:\S+)?(?:  S\d+)?  #\d+  \[(?:INFO|SUCCESS|ERROR|POSSIBLE CRASH|DEBUG|WARNING|CRITICAL)\]  /,
           )
         : null
     if (prefix) r.text = written.slice(prefix[0].length)

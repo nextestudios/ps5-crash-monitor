@@ -59,7 +59,25 @@ CREATE TABLE IF NOT EXISTS buckets (
   PRIMARY KEY(sessionId,ts)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pending_cleanup (id INTEGER PRIMARY KEY);
-PRAGMA user_version=3;`
+CREATE TABLE IF NOT EXISTS ftp_captures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  incidentId INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  sessionId INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, folder TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER,
+  state TEXT NOT NULL DEFAULT 'waiting', message TEXT NOT NULL DEFAULT '',
+  dumpBytes INTEGER NOT NULL DEFAULT 0, reportBytes INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(sessionId,folder)
+);
+CREATE INDEX IF NOT EXISTS ftp_by_incident ON ftp_captures(incidentId);
+CREATE TABLE IF NOT EXISTS daily_files (
+  name TEXT PRIMARY KEY, day TEXT NOT NULL, imported INTEGER NOT NULL,
+  bytes INTEGER NOT NULL, records INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS daily_by_day ON daily_files(day,name);
+CREATE TABLE IF NOT EXISTS daily_progress (
+  sessionId INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, throughSeq INTEGER NOT NULL
+);
+PRAGMA user_version=4;`
 
 export class Store {
   readonly db: DatabaseSync
@@ -73,7 +91,7 @@ export class Store {
       'PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA journal_size_limit=8388608; PRAGMA temp_store=MEMORY;',
     )
     const version = this.get<{ user_version: number }>('PRAGMA user_version')!.user_version
-    if (version > 3) throw new Error('Banco criado por uma versão mais nova.')
+    if (version > 4) throw new Error('Banco criado por uma versão mais nova.')
     if (version === 1)
       this.atomic(() =>
         this.db.exec(`
@@ -112,6 +130,12 @@ export class Store {
   }
   raw(id: number) {
     return join(this.dir, 'raw', String(id))
+  }
+  ftpDir(sessionId: number) {
+    return join(this.dir, 'ftp', String(sessionId))
+  }
+  ftpFile(sessionId: number, id: number, kind: 'dump' | 'report') {
+    return join(this.ftpDir(sessionId), id + (kind === 'dump' ? '.prosperodmp' : '-report.log'))
   }
   stmt(sql: string) {
     let s = this.statements.get(sql)
@@ -192,6 +216,14 @@ export class Store {
           rmdirSync(folder)
         }
       }
+      const ftp = this.ftpDir(id)
+      if (existsSync(ftp)) {
+        for (const name of readdirSync(ftp)) {
+          if (/^\d+(?:\.prosperodmp|-report\.log)(?:\.part)?$/.test(name))
+            rmSync(join(ftp, name), { force: true })
+        }
+        if (!readdirSync(ftp).length) rmdirSync(ftp)
+      }
       this.run('DELETE FROM pending_cleanup WHERE id=?', id)
     }
   }
@@ -207,9 +239,12 @@ export class Store {
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
       }
     }
-    return raw + db
+    const ftp = this.get<{ bytes: number }>(
+      'SELECT COALESCE(sum(dumpBytes+reportBytes),0) AS bytes FROM ftp_captures',
+    )!.bytes
+    return raw + db + ftp
   }
-  maintain(settings: Settings, now: number) {
+  maintain(settings: Settings, now: number, archiveFirst = false) {
     this.finishCleanup()
     const limit = settings.storageMB * MiB
     const cutoff = now - settings.retentionDays * 86400000
@@ -217,10 +252,15 @@ export class Store {
     const eligible = this.all<{
       id: number
       end: number
-    }>(`SELECT id,coalesce(importedAt,end) AS end FROM sessions s
+    }>(
+      `SELECT id,coalesce(importedAt,end) AS end FROM sessions s
       WHERE end IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM incidents i WHERE i.sessionId=s.id AND (i.pinned=1 OR i.state='collecting'))
-      ORDER BY end,id`)
+      AND NOT EXISTS (SELECT 1 FROM ftp_captures f WHERE f.sessionId=s.id AND f.finished IS NULL)
+      AND (?=0 OR s.total<=coalesce((SELECT throughSeq FROM daily_progress WHERE sessionId=s.id),0))
+      ORDER BY end,id`,
+      Number(archiveFirst),
+    )
     if (used > limit) {
       this.db.exec(
         'PRAGMA wal_checkpoint(PASSIVE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE)',

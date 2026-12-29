@@ -4,6 +4,7 @@ import {
   metricLabels,
   type Bucket,
   type Evidence,
+  type FtpCapture,
   type Incident,
   type LogFilter,
   type LogPage,
@@ -213,6 +214,11 @@ export function report(db: DatabaseSync, id: number) {
     message: string
   }[]
   return analyze({
+    ftp: db
+      .prepare(
+        'SELECT id,incidentId,sessionId,title,started,finished,state,message,dumpBytes,reportBytes FROM ftp_captures WHERE incidentId=? ORDER BY id',
+      )
+      .all(id) as unknown as FtpCapture[],
     incident,
     session,
     mark,

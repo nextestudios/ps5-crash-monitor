@@ -8,7 +8,9 @@ A revisão de referência é [c1b64bd do repositório ps5-payload-dev/klogsrv](h
 - A [rotina que encaminha os bytes](https://github.com/ps5-payload-dev/klogsrv/blob/c1b64bd3d3b069a09b1a173a82858cba97a5656f/main.c#L86-L163) abre o dispositivo para leitura. O servidor lê blocos de até 255 bytes e escreve o conteúdo lido nos sockets conectados. Uma escrita incompleta pode encerrar aquele cliente.
 - A [inicialização do servidor](https://github.com/ps5-payload-dev/klogsrv/blob/c1b64bd3d3b069a09b1a173a82858cba97a5656f/main.c#L310-L366) seleciona a porta, permite alterar a notificação de inicialização e encaminha o conteúdo de `/dev/klog`. Não há opção para escolher um arquivo de saída no PS5.
 
-O monitor não envia comandos, credenciais, sondas de jogo ou mensagens de aplicação ao socket. O estabelecimento e o encerramento do TCP e a manutenção de conexão são feitos pela pilha de rede do sistema operacional. O navegador usa apenas o serviço local.
+O monitor não envia comandos, credenciais, sondas de jogo ou mensagens de aplicação ao socket do klogsrv. O estabelecimento e o encerramento do TCP e a manutenção de conexão são feitos pela pilha de rede do sistema operacional. O navegador usa apenas o serviço local.
+
+O [FTP opcional](../README.md#capturar-relatórios-por-ftp) é uma conexão independente ao [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv). A capacidade de baixar um relatório depende de o console anunciar um caminho reconhecido e manter o arquivo acessível por tempo suficiente. A porta 3232 entrega somente os registros do klogsrv.
 
 ## O que o fluxo permite observar
 

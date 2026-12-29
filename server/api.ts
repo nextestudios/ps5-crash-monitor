@@ -11,6 +11,11 @@ import {
 } from './rules.js'
 import { Runtime } from './runtime.js'
 import { probe } from './connection.js'
+import { probeFtp } from './ftp.js'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { DailyFile, FtpCapture } from '../shared/model.js'
 import { measurements, requireRow, series } from './reader.js'
 import { formats, markdown } from './export.js'
 import { markArchive, originalFiles } from './archive.js'
@@ -85,6 +90,18 @@ export function buildApi(runtime: Runtime, shutdown: () => void) {
     res.json(runtime.snapshot())
   })
   let testing = false
+  let testingFtp = false
+  api.post('/ftp/probe', async (req, res) => {
+    if (testingFtp) throw new InputError('Já há um teste de FTP em andamento.')
+    const { ip, port } = endpointSchema.strict().parse(req.body)
+    runtime.validateFtp(ip, port)
+    testingFtp = true
+    try {
+      res.json(await probeFtp({ ip, port }))
+    } finally {
+      testingFtp = false
+    }
+  })
   api.post('/probe', async (req, res) => {
     if (testing) throw new InputError('Um teste de conexão já está em andamento.')
     const config = endpointSchema.parse(req.body)
@@ -112,6 +129,23 @@ export function buildApi(runtime: Runtime, shutdown: () => void) {
   })
   api.post('/mark', (_req, res) => {
     res.json(runtime.manual())
+  })
+  endpoint('/daily', (req) => {
+    const { page, size } = pageSchema.parse(req.query)
+    return runtime.daily.list(page, size)
+  })
+  api.get('/daily/:name', async (req, res) => {
+    const name = z
+      .string()
+      .regex(/^\d{4}-\d\d-\d\d(?:-importado-S\d+)?\.txt$/)
+      .parse(req.params.name)
+    const row = requireRow(store.get<DailyFile>('SELECT * FROM daily_files WHERE name=? AND bytes>0', name))
+    const file = join(runtime.daily.dir, name)
+    const info = await stat(file).catch(() => null)
+    if (!info?.isFile() || info.size < row.bytes)
+      throw new InputError('O TXT diário não está disponível no disco.')
+    res.attachment(name).type('text/plain; charset=utf-8').setHeader('Content-Length', row.bytes)
+    await pipeline(createReadStream(file, { end: row.bytes - 1 }), res)
   })
   endpoint('/logs', (req, res) => queries.query({ op: 'logs', filter: filterSchema.parse(req.query) }, res))
   endpoint('/processes', (req, res) =>
@@ -209,6 +243,29 @@ export function buildApi(runtime: Runtime, shutdown: () => void) {
   endpoint('/incidents/:id', (req, res) =>
     queries.query({ op: 'report', id: id.parse(req.params.id) }, res),
   )
+  api.get('/incidents/:id/ftp/:capture/:kind', async (req, res) => {
+    const key = id.parse(req.params.id)
+    const fileId = id.parse(req.params.capture)
+    const kind = z.enum(['dump', 'report']).parse(req.params.kind)
+    const row = requireRow(
+      store.get<FtpCapture>(
+        'SELECT * FROM ftp_captures WHERE incidentId=? AND id=? AND finished IS NOT NULL',
+        key,
+        fileId,
+      ),
+    )
+    const location = store.ftpFile(row.sessionId, row.id, kind)
+    const bytes = kind === 'dump' ? row.dumpBytes : row.reportBytes
+    if (!bytes || (await stat(location).catch(() => null))?.size !== bytes)
+      throw new InputError('Arquivo ausente ou incompleto no computador.')
+    const suffix =
+      kind === 'report' ? '-report.log' : (row.state === 'saved' ? '' : '-nao-confirmado') + '.prosperodmp'
+    res
+      .attachment('ps5-incidente-' + key + '-' + fileId + suffix)
+      .type('application/octet-stream')
+      .setHeader('Content-Length', bytes)
+    await pipeline(createReadStream(location), res)
+  })
   api.patch('/incidents/:id', (req, res) => {
     const key = id.parse(req.params.id)
     const item = requireRow(store.incident(key))

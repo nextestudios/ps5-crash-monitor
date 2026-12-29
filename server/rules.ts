@@ -26,6 +26,9 @@ const [app, access, memory, gpu, disk, os, plugins, network, unknown] = categori
 export const defaults: Settings = {
   ip: '',
   port: 3232,
+  ftpEnabled: false,
+  ftpPort: 2121,
+  ftpMaxMB: 512,
   firmware: 'Não informado',
   game: '',
   plugins: '',
@@ -139,6 +142,9 @@ export const settingsSchema = endpointSchema
     // Empty settings let a fresh install import local files before configuring TCP.
     // The probe endpoint always requires a valid, non-empty LAN address.
     ip: z.union([z.literal(''), endpointSchema.shape.ip]),
+    ftpEnabled: z.boolean().default(defaults.ftpEnabled),
+    ftpPort: endpointSchema.shape.port.default(defaults.ftpPort),
+    ftpMaxMB: z.number().int().min(1).max(4096).default(defaults.ftpMaxMB),
     autoConnect: z.boolean(),
     reconnect: z.boolean(),
     timeoutMs: z.number().int().min(1000).max(60000),
@@ -160,6 +166,7 @@ export const settingsSchema = endpointSchema
       .max(100),
   })
   .strict()
+  .refine((s) => !s.ftpEnabled || s.ftpPort !== s.port, 'Use portas diferentes para o FTP e o klogsrv.')
   .refine((s) => new Set(s.rules.map((r) => r.id)).size === s.rules.length, 'Regras com ID duplicado.')
 
 export class InputError extends Error {}
@@ -195,31 +202,36 @@ export function createClassifier(rules: Rule[]) {
   return (text: string) => {
     let level: Level | undefined
     const findings: Findings = {}
+    // Runtime startup lists signal handlers, not fatal exceptions.
+    const normalHandler = /^(?:<\d+>)?\s*SIG(?:SEGV|BUS|ILL|FPE|ABRT):\s*normal\s*$/i.test(text)
+    const dumpFile = /\bprosperocore-[\w.-]+/i.test(text)
     const process =
-      text.match(
-        /\b(?:process(?:_name)?|proc(?:name)?|executable|comm)\s*[:=]\s*["']?([\w.$-]{1,96})/i,
-      )?.[1] ??
-      text.match(/\b([\w$.-]{1,90}\.(?:bin|elf|self|exe))\b/i)?.[1] ??
+      text.match(/\b(?:proc(?:ess)?(?:[ _]?name)?|executable|comm)\s*[:=]\s*["']?([\w.$-]{1,96})/i)?.[1] ??
+      (!dumpFile ? text.match(/\b([\w$.-]{1,90}\.(?:bin|elf|self|exe))\b/i)?.[1] : undefined) ??
       text.match(/\b([A-Za-z_][\w.-]{1,80})\[\d+\]:/)?.[1] ??
       null
-    const signal = text.match(/\bSIG(?:SEGV|BUS|ABRT|ILL|FPE|TRAP|KILL|TERM|SYS)\b/i)?.[0]
+    const signal = !normalHandler && text.match(/\bSIG(?:SEGV|BUS|ABRT|ILL|FPE|TRAP|KILL|TERM|SYS)\b/i)?.[0]
     const code =
       text.match(/\b(?:CE|NP|WS|SU|NW|E|WV)-\d{4,8}-\d{1,3}\b/i)?.[0] ??
+      text.match(/^(?:<\d+>)?\s*#\s*exception:\s*(0x[a-f0-9]{4,16})\b/i)?.[1] ??
       text.match(
         /\b(?:error(?:[ _]?code)?|errno|code|result)\s*[:=]\s*(-?0x[a-f\d]{4,16}|-?\d{2,10})\b/i,
       )?.[1]
     const module =
       text.match(/\b(?:module|mod|library)\s*[:=]\s*["']?([\w.$-]{1,100})/i)?.[1] ??
-      text.match(/\b([\w.-]{1,92}\.(?:sprx|prx|so|dll))\b/i)?.[1]
+      (!/^(?:<\d+>)?\s*#\s*\//.test(text)
+        ? text.match(/\b([\w.-]{1,92}\.(?:sprx|prx|so|dll))\b/i)?.[1]
+        : undefined)
     const title = text.match(
-      /\b(?:PPSA\d{5}|CUSA\d{5}|GTA[ _-]?(?:VI|6)|Grand Theft Auto (?:VI|6))\b/i,
+      /\b(?:(?:PPSA|CUSA|NPXS)\d{5}|GTA[ _-]?(?:VI|6)|Grand Theft Auto (?:VI|6))\b/i,
     )?.[0]
     if (signal) findings.signal = signal.toUpperCase()
-    if (code) findings.code = code
+    if (code && !/^-?(?:0x)?0+$/i.test(code)) findings.code = code
     if (module) findings.module = module
     if (title) findings.title = title.toUpperCase()
     let gta = false
     for (const r of tests) {
+      if (normalHandler && (r.id === 'invalid' || r.id === 'exception')) continue
       if (!r.test(text)) continue
       if (r.id === 'gta') gta = true
       if (!level || levels.indexOf(r.level) > levels.indexOf(level)) level = r.level

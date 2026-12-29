@@ -14,4 +14,5 @@ A [captura do painel](painel-simulacao.png) mostra exclusivamente o simulador TC
 - Os componentes em [src/components/ui](../src/components/ui) vêm do registro new-york-v4 do [shadcn/ui](https://ui.shadcn.com/), com ajustes locais. Consulte a [licença MIT](LICENSE-shadcn.md).
 - Inter e JetBrains Mono são distribuídas pelos pacotes Fontsource. Seus arquivos WOFF2 de alfabeto latino são empacotados pelo Vite. Consulte [Inter](LICENSE-Inter.txt) e [JetBrains Mono](LICENSE-JetBrains-Mono.txt).
 - Os ícones da interface vêm de [Lucide](https://lucide.dev/). Consulte a [licença](LICENSE-Lucide.txt).
+- O cliente [basic-ftp](https://github.com/patrickjuchli/basic-ftp) é distribuído sob a [licença MIT](https://github.com/patrickjuchli/basic-ftp/blob/master/LICENSE.txt). A instalação inclui o aviso em `node_modules/basic-ftp/LICENSE.txt`.
 - O projeto é independente e não representa a Sony, a PlayStation ou as desenvolvedoras do jogo.

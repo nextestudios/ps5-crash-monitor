@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock3,
   Download,
+  DownloadCloud,
   FileText,
   Flag,
   Lightbulb,
@@ -22,6 +23,7 @@ import type { Incident, Page, Report } from '../../shared/model'
 import { api, useMonitor, useQuery } from '@/lib/data'
 import {
   cn,
+  bytes,
   duration,
   idLabel,
   incidentMode,
@@ -258,6 +260,65 @@ function Timeline({ report: r }: { report: Report }) {
   )
 }
 
+function Transfers({ files }: { files: Report['ftp'] }) {
+  const labels = {
+    waiting: 'Aguardando',
+    transferring: 'Copiando',
+    saved: 'Salvo no PC',
+    unverified: 'Sem confirmação',
+    failed: 'Não capturado',
+    interrupted: 'Interrompido',
+  }
+  return (
+    <section className="panel">
+      <div className="panel-heading">
+        <h2>
+          <DownloadCloud /> Captura FTP
+        </h2>
+      </div>
+      {files.map((f) => {
+        const url = '/api/incidents/' + f.incidentId + '/ftp/' + f.id + '/'
+        const active = !f.finished
+        return (
+          <div className="transfer-row" key={f.id}>
+            <div className="transfer-info" role="status">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={cn('tag', f.state === 'saved' ? 'green' : active ? 'blue' : 'amber')}>
+                  {f.state === 'failed' && f.reportBytes ? 'Somente texto' : labels[f.state]}
+                </span>
+                <strong>{f.title}</strong>
+                <time>{time(f.started, true)}</time>
+              </div>
+              <small>{f.message}</small>
+            </div>
+            {f.finished !== null && (
+              <div className="flex gap-2 flex-wrap">
+                {f.dumpBytes > 0 && (
+                  <Button asChild size="sm" variant="outline">
+                    <a href={url + 'dump'} download>
+                      <Download /> Binário · {bytes(f.dumpBytes)}
+                    </a>
+                  </Button>
+                )}
+                {f.reportBytes > 0 && (
+                  <Button asChild size="sm" variant="outline">
+                    <a href={url + 'report'} download>
+                      <FileText /> report.log · {bytes(f.reportBytes)}
+                    </a>
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <div className="context-bar">
+        <Shield /> Os anexos ficam no PC e não são incluídos no diagnóstico para IA.
+      </div>
+    </section>
+  )
+}
+
 function Detail({ id }: { id: number }) {
   const { status, revision, toast } = useMonitor()
   const [interval, setIntervalMs] = useState(0)
@@ -395,6 +456,7 @@ function Detail({ id }: { id: number }) {
           </span>
         </div>
       </section>
+      {r.ftp?.length > 0 && <Transfers files={r.ftp} />}
       <div className="analysis-split">
         <Timeline report={r} />
         <section className="panel analysis">

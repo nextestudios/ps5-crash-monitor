@@ -25,14 +25,14 @@ export async function until(fn: () => unknown | Promise<unknown>, message = 'con
   }
   throw new Error('Tempo excedido para ' + message)
 }
-export async function fixture(autoConnect = true) {
+export async function fixture(autoConnect = true, ftpPort?: number) {
   const temp = temporary()
   const sim = await simulator()
   const options = {
     dir: temp.dir,
     web: resolve('web'),
     port: 0,
-    lab: { port: sim.port, backoffMs: 100, autoConnect },
+    lab: { port: sim.port, ftpPort, backoffMs: 100, autoConnect },
   }
   const app = await startMonitor(options)
   const base = 'http://127.0.0.1:' + app.port

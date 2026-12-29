@@ -13,6 +13,8 @@ Aplicação local para Windows que ajuda a investigar o fechamento inesperado de
 - Acompanhe o terminal em tempo real, pause a visualização e filtre por texto, expressão regular, severidade ou processo.
 - Revise os **120 segundos anteriores e 60 posteriores** a um sinal de possível crash. Clique em **Marcar crash manualmente** se o jogo fechar sem emitir uma mensagem explícita.
 - Compare sessões por versão do jogo, firmware informado, plugins, erros e incidentes.
+- Abra **Histórico de sessões → TXT por dia** para baixar a coleta completa do dia, inclusive quando o terminal estava pausado ou filtrado.
+- Com o FTP opcional, tente preservar o relatório binário de um fechamento antes que o sistema o exclua.
 - Importe LOG, TXT, CSV ou JSON. Exporte um diagnóstico em Markdown com indicadores selecionados e sem o texto livre dos registros.
 
 O monitor lê a saída que o klogsrv já disponibiliza. Não instala software no console nem altera o jogo ou o firmware. A compatibilidade depende do ambiente e do conteúdo efetivamente recebido.
@@ -31,7 +33,7 @@ O uso cotidiano dispensa terminal, Vite em execução, serviços na nuvem e chav
 ## Coletar durante uma partida
 
 - Deixe o klogsrv já instalado em execução e conecte o PC e o PS5 à mesma rede de confiança. Não exponha a porta 3232 à internet.
-- Em **Configurações → Conexão**, confirme IP, porta e firmware. **Testar conexão** verifica a acessibilidade TCP. O monitor não envia comandos ao console. Se já houver uma conexão ativa com o mesmo destino, o teste indica isso sem criar outro cliente.
+- Em **Configurações → Conexão**, confirme IP, porta e firmware. **Testar conexão** verifica a acessibilidade TCP. O monitor não envia comandos ao klogsrv. Se já houver uma conexão ativa com o mesmo destino, o teste indica isso sem criar outro cliente.
 - Em **Configurações → Sessão**, informe versão do jogo, plugins e observações para as próximas sessões. Uma sessão em andamento pode ser editada em **Histórico de sessões**.
 - Volte a **Visão geral**. **Conectado aguardando registros** significa que o TCP está aberto. O silêncio é permitido. Um erro de rede aparece com a próxima tentativa quando a reconexão está ativa.
 - Para obter contexto completo, inicie a captura pelo menos dois minutos antes de reproduzir o problema. Se o GTA VI fechar e o PS5 continuar funcionando, clique em **Marcar crash manualmente** imediatamente e mantenha a captura por pelo menos mais um minuto.
@@ -39,6 +41,27 @@ O uso cotidiano dispensa terminal, Vite em execução, serviços na nuvem e chav
 - Quando um sinal e sua marcação entram no mesmo incidente, a janela continua ancorada na primeira ocorrência. A linha do tempo e o diagnóstico preservam o instante da primeira marcação e sua posição entre os registros. Cliques repetidos no mesmo grupo preservam essa referência.
 
 Uma desconexão é registrada como interrupção da coleta. Ela não cria um incidente. A reconexão automática mantém a sessão atual. O botão **Desconectar** encerra a sessão. Se for usado antes do fim da janela posterior, a coleta é sinalizada como interrompida.
+
+## Capturar relatórios por FTP
+
+O painel continua funcionando sem FTP. Para usar a cópia automática, o [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) precisa estar em execução no mesmo PS5. O monitor usa FTP passivo anônimo, sem criptografia. Use somente uma rede local de confiança. Não exponha o serviço à internet.
+
+1. Abra **Configurações → Conexão → Relatórios via FTP**. Confira a porta, normalmente **2121**. **Testar FTP** verifica o acesso à pasta, mesmo que ela esteja vazia.
+2. Ative **Capturar relatórios automaticamente** e salve. A opção começa desligada em instalações novas. O limite inicial é de 512 MB por binário.
+3. Mantenha o monitor e a captura TCP ligados. Assim que o klogsrv anunciar o caminho de um relatório reconhecido, o PC tentará copiar o arquivo. Não é preciso clicar em marcar crash. Uma marcação manual ou importação sozinha não dispara FTP.
+4. Em **Incidentes**, abra a ocorrência e procure **Captura FTP**. O painel oferece o binário `.prosperodmp` e, quando disponível, `report.log`. Eles ficam em `data/ftp/<sessão>/`. O monitor não copia vídeos ou capturas de tela, não escreve no PS5 e não executa os arquivos.
+
+O PS5 pode apagar os arquivos em poucos segundos. O acesso à pasta não garante que haverá tempo para copiar. **Salvo no PC** indica conclusão sinalizada pelo console, transferência concluída e conferência do tamanho em bytes. **Sem confirmação** indica que a cópia corresponde ao tamanho anunciado pelo FTP, mas o PS5 não confirmou a finalização antes da leitura. O arquivo pode estar incompleto. Falhas de FTP não interrompem a coleta de texto. Não há recuperação de binários já excluídos.
+
+Os anexos podem conter memória do processo e identificadores pessoais. Não os publique. A exportação para IA não inclui esses arquivos.
+
+## TXT automático por data
+
+O monitor reúne as sessões ao vivo do mesmo dia em `data/diarios/AAAA-MM-DD.txt`. A data muda à meia-noite local do computador. Cada linha traz data, hora, milissegundos, fuso, sessão, número da linha, severidade e conteúdo. O arquivo inclui todos os registros, mesmo sem um incidente. A primeira execução também copia o histórico ainda disponível no SQLite. Em **Histórico de sessões → TXT por dia**, selecione a data para baixar o arquivo.
+
+Arquivos importados são mantidos à parte em `AAAA-MM-DD-importado-S<n>.txt`. Quando a importação contém horários válidos, cada linha segue a data local correspondente. Sem horários confiáveis, o nome usa o dia da importação e as linhas ficam sem horário.
+
+**Os TXT são um arquivo permanente e separado da retenção automática.** O espaço usado aparece em **TXT por dia**, fora do limite das sessões. Acompanhe o espaço livre e inclua a pasta nos seus backups. Evite editar ou mover o TXT que o monitor está escrevendo. Os originais podem conter dados pessoais. Não publique a pasta `data`.
 
 ## Analisar um arquivo depois da partida
 
@@ -69,7 +92,7 @@ Em uma sessão importada ou encerrada, abra **Abrir registros**, clique no núme
 
 ## Dados e retenção
 
-O arquivo `data/monitor.sqlite` contém configurações, sessões, eventos, incidentes e relatórios. Os brutos ficam em `data/raw/<sessão>/`. O monitor cria esses dados na primeira preparação. Para backup consistente, encerre o monitor e copie a pasta `data` inteira. Ela não tem criptografia própria. Proteja a conta e os arquivos do Windows.
+O arquivo `data/monitor.sqlite` contém configurações, sessões, eventos, incidentes e relatórios. Os brutos ficam em `data/raw/<sessão>/`. Os anexos FTP acompanham a retenção da sessão. O monitor cria esses dados na primeira preparação. Para backup consistente, encerre o monitor e copie a pasta `data` inteira. Ela não tem criptografia própria. Proteja a conta e os arquivos do Windows.
 
 Os padrões são 30 dias de retenção, limite de 2 GB e rotação dos arquivos TCP a cada 16 MB. A limpeza remove sessões encerradas elegíveis e seus arquivos, começando pelas mais antigas. Incidentes nascem protegidos e preservam toda a sessão. O limite é flexível para não interromper uma captura ou apagar incidentes protegidos. Um aviso informa quando o limite não puder ser cumprido. Confira o espaço livre periodicamente.
 

@@ -5,7 +5,8 @@
 ```text
 PS5 /dev/klog → klogsrv → TCP IPv4 → Node.js
                                          ├─ arquivos brutos por sessão
-                                         ├─ SQLite em modo WAL
+                                         ├─ SQLite em modo WAL → TXT por data local
+                                         ├─ aviso de relatório → FTP passivo → anexos do incidente
                                          ├─ Socket.IO / WebSocket → React
                                          └─ HTTP local ↔ consultas, configuração e exportações
 Arquivo local → HTTP em loopback → importador → sessão isolada no mesmo SQLite
@@ -24,6 +25,24 @@ Os estados são desconectado, conectando, conectado aguardando registros, recebe
 [stream.ts](../server/stream.ts) grava os bytes antes de decodificar. Os segmentos numerados ficam em `data/raw/<id>/`, com rotação configurável. O separador de linha é LF. Um CR imediatamente anterior ao LF integra o delimitador de apresentação. Fragmentos pendentes são preservados entre pacotes e a linha final incompleta é sinalizada em uma interrupção. UTF-8 inválido pode ser exibido com caracteres de substituição. Linhas excepcionalmente longas são divididas em fragmentos de até 256 KiB, respeitando a fronteira UTF-8. O original permanece intacto no arquivo.
 
 [capture.ts](../server/capture.ts) confirma o lote a cada 100 ms, mil registros ou aproximadamente um milhão de caracteres, o que ocorrer primeiro. O coletor sincroniza o arquivo bruto antes do commit do lote e atualiza no mesmo commit as linhas, os agregados, as amostras, os incidentes e o cursor cumulativo em bytes. O leitor TCP cede tempo de execução em rajadas para permitir que a API, os temporizadores e o WebSocket avancem.
+
+## Transferência opcional de relatórios
+
+[dump-notice.ts](../server/dump-notice.ts) reconhece as mensagens de preparação e início do gerenciador de relatórios do console. Só uma linha completa da sessão TCP atual pode iniciar FTP. Importações, recuperação dos brutos, cliques manuais e sinais de exceção isolados não abrem conexões. O lote que anuncia um caminho é confirmado imediatamente. O pedido de cópia parte após o commit que associa o aviso ao incidente.
+
+O parser restringe os caminhos à árvore `devlog/system/sce_coredumps.0`, a títulos PPSA, CUSA e NPXS e ao formato conhecido de `prosperocore`. Confere a correspondência do identificador numérico na pasta e no nome. O PID em hexadecimal no nome permite consultar o processo identificado pelo cabeçalho fatal, inclusive quando o executável de outro processo também se chama `eboot.bin`. O controle de duplicação considera a sessão e a pasta. Uma nova falha após um aviso já associado pode iniciar um incidente diferente dentro da mesma janela.
+
+[ftp.ts](../server/ftp.ts) usa o cliente [basic-ftp](https://github.com/patrickjuchli/basic-ftp) em modo passivo, anônimo, com o mesmo IPv4 do klogsrv. Não aceita um endereço separado para dados. A porta configurável começa em 2121. O teste conecta e muda o diretório da conexão para verificar acesso. As operações de arquivo se limitam à consulta do tamanho e à leitura do binário e de `report.log`. A pasta pode aparecer no FTP sob `/user/devlog` ou `/devlog`. Não há varredura contínua, coleta de outros arquivos, edição ou exclusão remota.
+
+A janela para localizar o arquivo dura até dez segundos. Até duas cópias podem estar em andamento, com prazo total de dois minutos por tentativa. Se faltar o marcador de conclusão, um tamanho estável por 400 ms permite preservar uma cópia provisória. Quando a confirmação chega, o cliente relê o binário mesmo que o tamanho não tenha mudado. Um marcador sem PID não confirma solicitações simultâneas ambíguas. O estado **Sem confirmação** indica que o conteúdo pode estar incompleto.
+
+O diretório `data/ftp/<sessão>` recebe arquivos identificados por número local. Um temporário `.part` só é renomeado após resposta de transferência concluída, validação da quantidade de bytes e sincronização com o disco. O tamanho é conferido novamente se o arquivo remoto ainda existir. Não há comparação criptográfica com a fonte nem análise do conteúdo binário. O limite padrão por binário é de 512 MB. A cópia opcional de texto aceita até 4 MB. Ao reiniciar, as tentativas inacabadas são identificadas e os temporários descartados. Os arquivos já publicados são preservados sem repetir acessos remotos. Os anexos pertencem à sessão na retenção e não entram no Markdown para IA.
+
+## Arquivos TXT diários
+
+[daily.ts](../server/daily.ts) exporta todas as linhas confirmadas no SQLite, inclusive as das sessões anteriores à atualização. A cada 500 ms, se houver dados, lê lotes de até 2.000 linhas, interrompendo o lote ao mudar a data local ou ao atingir aproximadamente 1 MB. A escrita é assíncrona. O horário ISO inclui milissegundos e deslocamento UTC do Windows. A marca `S<n>` diferencia sessões no mesmo dia. Quebras internas de registros estruturados são representadas como `\\r` e `\\n`. O original bruto continua disponível. Importações encerradas usam nomes próprios e não duplicam as linhas do arquivo ao vivo.
+
+O monitor sincroniza o arquivo antes de confirmar na mesma transação o deslocamento em bytes e a última linha exportada de cada sessão. Ao retomar, uma cauda gravada sem commit é substituída a partir do último deslocamento confirmado. A retenção aguarda os registros pendentes. Em caso de falha, um aviso aparece no painel e o exportador tenta novamente. Para proteger a coleta primária, a gravação do TXT e a cópia de binários verificam uma reserva de 64 MB livres. O diretório `data/diarios` é independente da rotação e do limite da base. Cabe ao usuário manter espaço para o acervo permanente.
 
 ## Incidentes e evidências
 
@@ -54,7 +73,7 @@ O resumo é limitado a uma seleção de linhas vizinhas, alertas, erros e ao dis
 
 Se o processo terminar de forma inesperada, a próxima abertura retoma a leitura dos segmentos a partir do último cursor confirmado e fecha a sessão como recuperada. Para os bytes ainda sem registro no banco, usa o horário de gravação do segmento como referência de recuperação. A granularidade de tempo desse trecho pode ser inferior à da captura normal. Falha de disco, perda de energia ou dados não enviados pela rede podem causar perda irrecuperável. O sistema não promete recuperar bytes que nunca foram gravados.
 
-A retenção é verificada no início, ao salvar a configuração e a cada minuto. As sessões elegíveis mais antigas são removidas com seus arquivos e relatórios. Toda sessão com incidente protegido fica fora da limpeza, assim como uma sessão ativa. A ocupação inclui banco, WAL, memória compartilhada em disco e originais contabilizados. A medição pode atrasar alguns segundos. O limite configurado é uma meta de retenção e não uma reserva de disco.
+A retenção é verificada no início, ao salvar a configuração e a cada minuto. As sessões elegíveis mais antigas são removidas com seus arquivos e relatórios. Toda sessão com incidente protegido fica fora da limpeza, assim como uma sessão ativa. A ocupação inclui banco, WAL, memória compartilhada em disco, originais e anexos FTP contabilizados. A medição pode atrasar alguns segundos. O limite configurado é uma meta de retenção. Os TXT diários e backups ficam fora dessa conta.
 
 ## Importação e privacidade
 
